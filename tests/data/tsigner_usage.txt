@@ -1,0 +1,36 @@
+
+tsigner @VERSION@: command-line tool for the TectroSigner PQ post-quantum signing device
+
+usage: tsigner [options] <device.pub> <command> [arguments]
+       tsigner -l | -V | verify <pub> <file> <sig>
+commands:
+  info                          device, firmware, state and flags
+  health                        run the health test, status 0 is good
+  entropy|noise|noise1|noise2   random data: -n blocks or -b bytes, -o file
+  stream                        entropy to standard output until interrupted
+  init                          set the user PIN, admin PIN and reset code
+  login user|admin|reset        check one secret, no login is kept
+  logout                        clear the logins of this session
+  list                          the keys: slot, flags, label and creation time
+  pubkey <slot>                 the signing public key of a slot, -o file writes it
+  keygen <slot> <label>         make an ML-DSA-87 key in an empty slot
+  label <slot> <label>          change a label
+  delete <slot>                 delete a key (the slot is unlocked by delete itself)
+  sign <slot> <file>            sign a file, -o file writes the signature
+  verify <pub> <file> <sig>     check a signature, no device needed
+  passwd                        change the user PIN
+  unblock user|admin            set a new user PIN, or reset the admin PIN counter
+  factory-reset                 ERASE every key and secret
+options:
+  -f file   file with the secrets, one line per secret, "-" is stdin
+  -y        do not ask to confirm delete and factory-reset
+  -A        use the admin PIN for list and pubkey
+  -l        list the devices on USB and exit
+  -p port   serial port, for example /dev/cuaU0 or COM5 (default: find it)
+  -o file   write the random data, signing public key or signature to a file
+  -n count  blocks of 16000 bytes of random data (default 1)
+  -b bytes  bytes of random data, for example 64K or 10G
+  -s        print statistics after random data written with -o
+  -q        quiet: nothing on standard output, errors on standard error
+  -V        show how this build was made and exit
+details: docs/tsigner.md

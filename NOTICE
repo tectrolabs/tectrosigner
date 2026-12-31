@@ -1,0 +1,13 @@
+TectroSigner host software
+Copyright 2026 TectroLabs L.L.C.
+
+This product includes the following third party file.
+
+third_party/pkcs11/pkcs11.h
+  From p11-kit 0.26.6, https://github.com/p11-glue/p11-kit (the file common/pkcs11.h), unchanged.
+  Copyright 2006, 2007 g10 Code GmbH
+  Copyright 2006 Andreas Jellinghaus
+  Copyright 2017, 2021-2025 Red Hat, Inc.
+  This file is free software. As a special exception the author gives unlimited permission to copy and/or
+  distribute it, with or without modifications, as long as the notice at the top of the file is preserved.
+  The file is a modified implementation of the PKCS #11 standard of the OASIS group.

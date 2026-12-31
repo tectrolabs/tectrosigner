@@ -1,0 +1,3 @@
+# Files that clang-format must not touch: the vendored header and the table of known values.
+third_party/pkcs11/pkcs11.h
+tests/mldsa_vector.h

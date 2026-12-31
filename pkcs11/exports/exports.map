@@ -1,0 +1,15 @@
+# Copyright 2026 TectroLabs L.L.C.
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+# You may obtain a copy of the License in the file LICENSE or at
+# http://www.apache.org/licenses/LICENSE-2.0
+
+# The only symbols of the module that other programs can see.
+{
+  global:
+    C_GetFunctionList;
+    C_GetInterfaceList;
+    C_GetInterface;
+  local:
+    *;
+};
