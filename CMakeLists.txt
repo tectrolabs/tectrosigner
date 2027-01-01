@@ -63,7 +63,9 @@ if(APPLE)
   target_link_libraries(tectrosigner PUBLIC "-framework IOKit" "-framework CoreFoundation")
 endif()
 if(WIN32)
-  target_link_libraries(tectrosigner PUBLIC setupapi cfgmgr32 advapi32)
+  # bcrypt: a static libcrypto of OpenSSL 4 (for example the MSYS2 package) gets its random bytes from BCryptGenRandom. The
+  # library is a system DLL of every Windows 11, and a link of OpenSSL 3.5 does not use it.
+  target_link_libraries(tectrosigner PUBLIC setupapi cfgmgr32 advapi32 bcrypt)
 endif()
 if(NOT WIN32)
   find_package(Threads REQUIRED)

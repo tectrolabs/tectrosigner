@@ -198,32 +198,73 @@ To link `tsigner` fully static on FreeBSD add `-DTECTROSIGNER_STATIC_PROGRAMS=ON
 
 ## Windows
 
-The Windows program is built with MinGW-w64 (GCC) and runs on Windows 11. Building inside MSYS2 uses the same compiler. Other compilers, such as Visual C++, are not supported. Install MSYS2 from <https://www.msys2.org>, open its "MSYS2 MINGW64" shell and install the tools:
+The Windows program is built with MinGW-w64 (GCC) and runs on Windows 11. Building inside MSYS2 uses the same compiler. Other compilers, such as Visual C++, are not supported. The steps below start from a PC with nothing installed.
 
-```
-pacman -S --needed git make perl curl mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
-```
+1. Install MSYS2 from <https://www.msys2.org>, or in a terminal with `winget install --id MSYS2.MSYS2 -e`.
 
-MSYS2 has a package of OpenSSL (`mingw-w64-x86_64-openssl`). Check with `pacman -Si mingw-w64-x86_64-openssl` whether its version is 3.5 or later. If it is not, build OpenSSL 3.5 with the MinGW target (the commands are those of the Unix recipe, with `./Configure mingw64` in place of `./config`):
+2. Open the "MSYS2 MINGW64" shell from the Start menu. From `cmd`, or over SSH, start it with `C:\msys64\msys2_shell.cmd -mingw64 -defterm -no-start -here`. Run every command below in that shell. `pacman`, `cmake` and `ctest` work only there, not in `cmd` or PowerShell.
 
-```
-./Configure mingw64 --prefix=$HOME/openssl-3.5 --libdir=lib no-shared no-dso no-apps no-tests no-docs
-make -j4 build_libs
-make install_dev
-```
+3. Update MSYS2 first. Over SSH the first start does not set up the package keys, so run these two commands before the update:
 
-and build the host software:
+   ```
+   pacman-key --init
+   pacman-key --populate msys2
+   ```
 
-```
-cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR="$(cygpath -m $HOME/openssl-3.5)" \
-  -DTECTROSIGNER_STATIC_OPENSSL=ON -DCMAKE_EXE_LINKER_FLAGS=-static
-cmake --build build
-./build/tsigner.exe -V
-```
+   Then run `pacman -Syu`. It closes the shell when it is done, so open the shell again and run `pacman -Syu` a second time.
 
-With `-static` the program has no DLLs of its own, only the ones that every Windows 11 has. The device needs no driver, see [installing.md](installing.md).
+4. Install the tools:
 
-On Windows the command line tests (`cli`) are not built, the others run.
+   ```
+   pacman -S --needed git make perl curl mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+   ```
+
+5. Get OpenSSL 3.5 or later. MSYS2 has a package of it. Install it and check the version with `pacman -Si`:
+
+   ```
+   pacman -S --needed mingw-w64-x86_64-openssl
+   pacman -Si mingw-w64-x86_64-openssl | grep Version
+   ```
+
+   If the version is 3.5 or later, configure the build with the package:
+
+   ```
+   cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR=/mingw64 \
+     -DTECTROSIGNER_STATIC_OPENSSL=ON -DCMAKE_EXE_LINKER_FLAGS=-static
+   ```
+
+   If the version is older, build OpenSSL 3.5 with the MinGW target instead. The commands are those of the Unix recipe, with `./Configure mingw64` in place of `./config`. Always put `$HOME` in double quotes, because a user name with a space (such as "Jane Smith") splits the path in two:
+
+   ```
+   ./Configure mingw64 --prefix="$HOME/openssl-3.5" --libdir=lib no-shared no-dso no-apps no-tests no-docs
+   make -j4 build_libs
+   make install_dev
+   ```
+
+   and configure the build with it:
+
+   ```
+   cmake -S . -B build -G Ninja -DOPENSSL_ROOT_DIR="$(cygpath -m "$HOME/openssl-3.5")" \
+     -DTECTROSIGNER_STATIC_OPENSSL=ON -DCMAKE_EXE_LINKER_FLAGS=-static
+   ```
+
+   Without the quotes `cygpath` prints two lines, and CMake warns that `OPENSSL_ROOT_DIR contained a newline`.
+
+6. Build, run the tests and check the program:
+
+   ```
+   cmake --build build
+   ctest --test-dir build
+   ./build/tsigner.exe -V
+   ```
+
+   On Windows the command line tests (`cli`) are not built, the others run.
+
+7. Only the static build (`-DTECTROSIGNER_STATIC_OPENSSL=ON -DCMAKE_EXE_LINKER_FLAGS=-static`) runs from a normal `cmd` window or from the Explorer. It has no DLLs of its own, only the ones that every Windows 11 has. A build without the static options needs `C:\msys64\mingw64\bin` on the `PATH`. Without it `tsigner.exe` ends at once with no message and the exit code -1073741515, which means that a DLL was not found.
+
+8. Keep the device key file in a folder under `%USERPROFILE%`, for example `%USERPROFILE%\tectrosigner`. Those folders are private by default. A folder that you made under `C:\` (such as `C:\tools`) can be changed by all users, so `tsigner` and the PKCS#11 module refuse a key file in it. See [installing.md](installing.md).
+
+The device needs no driver, see [installing.md](installing.md).
 
 ## Tests
 

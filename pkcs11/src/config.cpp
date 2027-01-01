@@ -174,10 +174,16 @@ Config Config::load_default() {
             continue;
         }
         /* The first file that exists is the configuration. It is checked and read through one handle: a regular file, no
-         * link, owned by the user or by root, and not writable by anybody else. A file that fails is not used, and the
+         * link, owned by the user or by root, and not writable by anybody else, in a folder that
+         * nobody else can write. A file that fails is not used, and the
          * reason goes to the log (once the log is known, which it is not when the refused file names it) and to stderr. */
-        const KeyFileRead read =
-                read_checked_file(path, FileRules{"configuration file", "644", kMaxConfigFileBytes, false});
+        /* The folder is checked first: somebody who can write it could put another file in the place of this one, and
+         * with it another log, key folder or port. */
+        KeyFileRead read;
+        read.problem = check_parent_folder(path, "configuration file");
+        if (read.problem.empty()) {
+            read = read_checked_file(path, FileRules{"configuration file", "644", kMaxConfigFileBytes, false});
+        }
         if (!read.problem.empty()) {
             c.problems.push_back(read.problem);
             std::fprintf(stderr, "tectrosigner-pkcs11: the configuration file is not used: %s\n", read.problem.c_str());

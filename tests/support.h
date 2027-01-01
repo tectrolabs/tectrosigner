@@ -6,7 +6,7 @@
  * http://www.apache.org/licenses/LICENSE-2.0
  */
 /* What the tests share: the count of checks, the summary, and helpers for files and temporary folders. It needs nothing
- * but the standard library. Keys for the fake device are in keys.h. */
+ * but the standard library (and the Windows API on Windows). Keys for the fake device are in keys.h. */
 #pragma once
 
 #include <cstdio>
@@ -16,6 +16,17 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#include <vector>
+#endif
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -79,6 +90,81 @@ inline void make_private(const std::string &path) {
 #endif
 }
 
+#ifdef _WIN32
+/* Gives a folder an access list with one entry: full control for the user who runs the test, inherited by everything
+ * made inside. The list is protected, so nothing comes from the parent folder. The temporary folder of an MSYS2 system
+ * (C:\msys64\tmp) gives every user write access to what is made in it, and the product refuses such files. */
+inline bool make_owner_only(const std::string &path) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    std::vector<unsigned char> buf(n > 0 ? n : 1);
+    const bool got = n > 0 && GetTokenInformation(token, TokenUser, buf.data(), n, &n) != 0;
+    CloseHandle(token);
+    if (!got) {
+        return false;
+    }
+    PSID sid = reinterpret_cast<TOKEN_USER *>(buf.data())->User.Sid;
+    EXPLICIT_ACCESSW ea;
+    ZeroMemory(&ea, sizeof ea);
+    ea.grfAccessPermissions = GENERIC_ALL;
+    ea.grfAccessMode = SET_ACCESS;
+    ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    PACL acl = nullptr;
+    if (SetEntriesInAclW(1, &ea, nullptr, &acl) != ERROR_SUCCESS) {
+        return false;
+    }
+    const std::wstring wide = std::filesystem::path(path).wstring();
+    const DWORD rc = SetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT,
+                                           DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                                           nullptr, acl, nullptr);
+    LocalFree(acl);
+    return rc == ERROR_SUCCESS;
+}
+
+/* Adds an access entry for the group Users to a file or folder, so that a test can make something that others can use. */
+inline bool grant_users(const std::string &path, DWORD mask) {
+    const std::wstring wide = std::filesystem::path(path).wstring();
+    PACL old_acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr,
+                              nullptr, &old_acl, nullptr, &descriptor) != ERROR_SUCCESS) {
+        return false;
+    }
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof sid;
+    bool ok = CreateWellKnownSid(WinBuiltinUsersSid, nullptr, sid, &size) != 0;
+    PACL new_acl = nullptr;
+    if (ok) {
+        EXPLICIT_ACCESSW access;
+        ZeroMemory(&access, sizeof access);
+        access.grfAccessPermissions = mask;
+        access.grfAccessMode = GRANT_ACCESS;
+        access.grfInheritance = NO_INHERITANCE;
+        access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+        access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+        ok = SetEntriesInAclW(1, &access, old_acl, &new_acl) == ERROR_SUCCESS;
+    }
+    if (ok) {
+        ok = SetNamedSecurityInfoW(const_cast<LPWSTR>(wide.c_str()), SE_FILE_OBJECT,
+                                   DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                   new_acl, nullptr) == ERROR_SUCCESS;
+    }
+    if (new_acl) {
+        LocalFree(new_acl);
+    }
+    LocalFree(descriptor);
+    return ok;
+}
+#endif
+
 /* A new private folder in the temporary folder of the system. It works on every platform, where a fixed path like /tmp
  * does not exist (Windows). The path has forward slashes. An empty string means that no folder was made. */
 inline std::string make_temp_dir(const std::string &prefix) {
@@ -100,6 +186,12 @@ inline std::string make_temp_dir(const std::string &prefix) {
         ec.clear();
         if (fs::create_directory(p, ec) && !ec) {
             fs::permissions(p, fs::perms::owner_all, ec); /* private where the system has modes, no effect elsewhere */
+#ifdef _WIN32
+            if (!make_owner_only(p.string())) {
+                fs::remove(p, ec);
+                return std::string();
+            }
+#endif
             return p.generic_string();
         }
     }

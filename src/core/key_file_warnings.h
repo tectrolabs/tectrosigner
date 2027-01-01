@@ -20,6 +20,7 @@
 #include <windows.h>
 
 #include <aclapi.h>
+#include <sddl.h>
 #else
 #include <errno.h>
 #include <fcntl.h>
@@ -91,8 +92,9 @@ inline bool acl_grants_to(PACL dacl, WELL_KNOWN_SID_TYPE type, DWORD mask) {
 }
 
 constexpr DWORD kReadRights = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
-constexpr DWORD kWriteRights =
-        FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE | GENERIC_ALL | WRITE_DAC | WRITE_OWNER;
+/* DELETE and FILE_DELETE_CHILD: whoever can delete a file, or delete in its folder, can put another file in its place. */
+constexpr DWORD kWriteRights = FILE_WRITE_DATA | FILE_APPEND_DATA | GENERIC_WRITE | GENERIC_ALL | WRITE_DAC |
+                               WRITE_OWNER | DELETE | FILE_DELETE_CHILD;
 
 /* What a DACL gives to everybody: reads (bit 1) and writes (bit 2). No DACL means everybody has everything. */
 inline int rights_of_dacl(PACL dacl) {
@@ -107,6 +109,128 @@ inline int rights_of_dacl(PACL dacl) {
     }
     return rights;
 }
+
+/* The SID of the user who runs the program. The buffer holds it. Null when it cannot be found. */
+inline PSID current_user_sid(std::vector<BYTE> &buffer) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return nullptr;
+    }
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    buffer.assign(n > 0 ? n : 1, 0);
+    const bool got = n > 0 && GetTokenInformation(token, TokenUser, buffer.data(), n, &n) != 0;
+    CloseHandle(token);
+    return got ? reinterpret_cast<TOKEN_USER *>(buffer.data())->User.Sid : nullptr;
+}
+
+/* True when the owner of a file or folder is acceptable: the user, the group Administrators, SYSTEM or TrustedInstaller.
+ * The owner of a file can change who may use it, so a file of another user is not trusted even when its list looks
+ * right. The same rule as "you or root" on the other systems. The user is a parameter, so that a test can name one. */
+inline bool owner_sid_is_acceptable(PSID owner, PSID user) {
+    if (!owner || !IsValidSid(owner)) {
+        return false;
+    }
+    if (user && IsValidSid(user) && EqualSid(owner, user)) {
+        return true;
+    }
+    const WELL_KNOWN_SID_TYPE trusted[] = {WinBuiltinAdministratorsSid, WinLocalSystemSid};
+    for (WELL_KNOWN_SID_TYPE t : trusted) {
+        BYTE sid[SECURITY_MAX_SID_SIZE];
+        DWORD size = sizeof sid;
+        if (CreateWellKnownSid(t, nullptr, sid, &size) && EqualSid(owner, sid)) {
+            return true;
+        }
+    }
+    PSID installer = nullptr;
+    if (ConvertStringSidToSidA("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", &installer)) {
+        const bool same = EqualSid(owner, installer) != 0;
+        LocalFree(installer);
+        return same;
+    }
+    return false;
+}
+
+inline bool owner_is_acceptable_sid(PSID owner) {
+    std::vector<BYTE> buffer;
+    return owner_sid_is_acceptable(owner, current_user_sid(buffer));
+}
+
+/* True when the owner of an open file or folder is acceptable. A owner that cannot be read is not acceptable. */
+inline bool owner_acceptable_of_handle(HANDLE h) {
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    PSID owner = nullptr;
+    if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+                        &descriptor) != ERROR_SUCCESS) {
+        return false;
+    }
+    const bool ok = owner_is_acceptable_sid(owner);
+    if (descriptor) {
+        LocalFree(descriptor);
+    }
+    return ok;
+}
+
+/* The same for a path. */
+inline bool owner_acceptable_of_path(const std::string &path) {
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    PSID owner = nullptr;
+    if (GetNamedSecurityInfoA(path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr,
+                              nullptr, &descriptor) != ERROR_SUCCESS) {
+        return false;
+    }
+    const bool ok = owner_is_acceptable_sid(owner);
+    if (descriptor) {
+        LocalFree(descriptor);
+    }
+    return ok;
+}
+
+/* Security attributes for a new file that only the user can use (full control for the user, nothing inherited). */
+struct PrivateAttributes {
+    std::vector<BYTE> user_buffer;
+    PACL acl = nullptr;
+    SECURITY_DESCRIPTOR descriptor;
+    SECURITY_ATTRIBUTES attributes;
+    bool ok = false;
+
+    PrivateAttributes() {
+        ZeroMemory(&descriptor, sizeof descriptor);
+        ZeroMemory(&attributes, sizeof attributes);
+        PSID sid = current_user_sid(user_buffer);
+        if (!sid) {
+            return;
+        }
+        EXPLICIT_ACCESSW access;
+        ZeroMemory(&access, sizeof access);
+        access.grfAccessPermissions = GENERIC_ALL;
+        access.grfAccessMode = SET_ACCESS;
+        access.grfInheritance = NO_INHERITANCE;
+        access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        access.Trustee.TrusteeType = TRUSTEE_IS_USER;
+        access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+        if (SetEntriesInAclW(1, &access, nullptr, &acl) != ERROR_SUCCESS) {
+            return;
+        }
+        if (!InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+            !SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE)) {
+            return;
+        }
+        attributes.nLength = sizeof attributes;
+        attributes.lpSecurityDescriptor = &descriptor;
+        attributes.bInheritHandle = FALSE;
+        ok = true;
+    }
+
+    PrivateAttributes(const PrivateAttributes &) = delete;
+    PrivateAttributes &operator=(const PrivateAttributes &) = delete;
+
+    ~PrivateAttributes() {
+        if (acl) {
+            LocalFree(acl);
+        }
+    }
+};
 
 /* What the ACL of a file or folder gives to everybody, looked up by path. */
 inline int world_rights(const std::string &path) {
@@ -162,6 +286,13 @@ inline std::vector<std::string> readable_warning(const std::string &path, int ri
                 path + "\" /inheritance:r /grant:r \"%USERNAME%:R\"");
     }
     return out;
+}
+
+/* The fix for a folder that others can change: the private folder of the user, or the same folder made private. */
+inline std::string folder_fix(const std::string &folder) {
+    return ". Keep the file in a folder under %USERPROFILE%, which is private by default, or make this folder private: "
+           "icacls \"" +
+           folder + "\" /inheritance:r /grant:r \"%USERNAME%:(OI)(CI)F\"";
 }
 
 inline bool is_directory(const std::string &path) {
@@ -226,6 +357,13 @@ inline KeyFileRead read_checked_file(const std::string &path, const FileRules &r
         r.refused = true;
         return r;
     }
+    if (!detail::owner_acceptable_of_handle(h)) {
+        r.problem = "refused: " + path + " is owned by another user, so its owner could have changed it. The " + what +
+                    " must be owned by you or by Administrators. Copy it to a folder that you made under "
+                    "%USERPROFILE%, the copy is owned by you";
+        r.refused = true;
+        return r;
+    }
     const int rights = detail::world_rights_of_handle(h);
     if ((rights & 2) != 0) {
         r.problem = "refused: " + path +
@@ -268,20 +406,27 @@ inline KeyFileRead read_key_file(const std::string &path) {
     return read_checked_file(path, FileRules{"device key file", "600", kMaxKeyFileBytes, true});
 }
 
-/** Checks the folder that holds a device key file that was named alone. Returns the reason, empty when it is good. */
-inline std::string check_parent_folder(const std::string &path) {
+/** Checks the folder that holds a file that was named alone (a device key file, or another file that is named by what).
+ * Returns the reason, empty when it is good. */
+inline std::string check_parent_folder(const std::string &path, const char *what = "device key file") {
     std::string parent = ".";
     const size_t slash = path.find_last_of("/\\");
     if (slash != std::string::npos) {
         parent = slash == 0 ? path.substr(0, 1) : path.substr(0, slash);
     }
     if (detail::is_reparse_point(parent)) {
-        return "refused: the folder " + parent + " of the device key file " + path +
+        return "refused: the folder " + parent + " of the " + what + " " + path +
                " is a link. Links are not followed, use the folder itself";
     }
+    if (!detail::owner_acceptable_of_path(parent)) {
+        return "refused: the folder " + parent + " of the " + what + " " + path +
+               " is owned by another user, so the file could be replaced. Keep the file in a folder that you made "
+               "under %USERPROFILE%";
+    }
     if ((detail::world_rights(parent) & 2) != 0) {
-        return "refused: the folder " + parent + " of the device key file " + path +
-               " can be changed by Everyone, Users or Authenticated Users, so the file could be replaced";
+        return "refused: the folder " + parent + " of the " + what + " " + path +
+               " can be changed by Everyone, Users or Authenticated Users, so the file could be replaced" +
+               detail::folder_fix(parent);
     }
     return "";
 }
@@ -296,11 +441,15 @@ inline KeysFolderCheck check_keys_folder(const std::string &folder) {
     KeysFolderCheck c;
     if (detail::is_reparse_point(folder)) {
         c.refusal = "refused: the keys folder " + folder + " is a link. Links are not followed, use the folder itself";
+    } else if (!detail::owner_acceptable_of_path(folder)) {
+        c.refusal = "refused: the keys folder " + folder +
+                    " is owned by another user, so the device key files in it could be replaced. Make a keys folder "
+                    "of your own under %USERPROFILE% and copy the files there";
     } else if ((detail::world_rights(folder) & 2) != 0) {
         c.refusal = "refused: the keys folder " + folder +
                     " can be changed by Everyone, Users or Authenticated Users, so the device key files in it could be "
-                    "replaced: icacls \"" +
-                    folder + "\" /inheritance:r /grant:r \"%USERNAME%:(OI)(CI)F\"";
+                    "replaced" +
+                    detail::folder_fix(folder);
     }
     return c;
 }
@@ -414,7 +563,7 @@ inline KeyFileRead read_key_file(const std::string &path) {
 /** Checks the folder that holds a device key file that was named alone: it is not a link and others cannot write in it,
  * so the file cannot be replaced. (A keys folder is checked by check_keys_folder.) Returns the reason, empty when it is
  * good. */
-inline std::string check_parent_folder(const std::string &path) {
+inline std::string check_parent_folder(const std::string &path, const char *what = "device key file") {
     std::string parent = ".";
     const size_t slash = path.rfind('/');
     if (slash != std::string::npos) {
@@ -425,11 +574,11 @@ inline std::string check_parent_folder(const std::string &path) {
         return "";
     }
     if (S_ISLNK(st.st_mode)) {
-        return "refused: the folder " + parent + " of the device key file " + path +
+        return "refused: the folder " + parent + " of the " + what + " " + path +
                " is a symbolic link. Links are not followed, use the folder itself";
     }
     if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-        return "refused: the folder " + parent + " of the device key file " + path +
+        return "refused: the folder " + parent + " of the " + what + " " + path +
                " can be written by other users, so the file could be replaced: chmod 700 " + parent;
     }
     return "";

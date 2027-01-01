@@ -97,6 +97,8 @@ The device needs no driver, Windows uses its own USB serial driver. The device s
 
 Secrets are asked on the console without echo. On Windows the `-f` file is read as it is, so keep it in a folder that only you can read.
 
+Keep the device key file in a folder under your user folder (`%USERPROFILE%`), for example `%USERPROFILE%\tectrosigner`, which is private by default. Do not keep it in a folder that you made under `C:\` (such as `C:\tools\tectrosigner`), because all users can change such a folder, and `tsigner` and the PKCS#11 module refuse a key file in it. If you must use such a folder, make it private first with `icacls "C:\tools\tectrosigner" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`. The refusal message shows this command.
+
 ## The PKCS#11 module
 
 The build makes the PKCS#11 module in the `pkcs11` folder of the build folder (`libtectrosigner-pkcs11.dylib`, `libtectrosigner-pkcs11.so` or `tectrosigner-pkcs11.dll`). With a static OpenSSL it is one file, and it needs the same access to the port as `tsigner`. How to install, configure and use it is in [pkcs11.md](pkcs11.md).

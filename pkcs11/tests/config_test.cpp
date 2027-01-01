@@ -383,6 +383,8 @@ static void test_default() {
     check(std::system(("mkdir -p '" + home + "/.config/" + folder + "' '" + home + "/xdg/" + folder + "'").c_str()) ==
                   0,
           "the folders of the configuration file are made");
+    make_private(home + "/.config/" + folder); /* the folder of the configuration file must be private */
+    make_private(home + "/xdg/" + folder);
     write_file(home + "/.config/" + folder + "/" + branding::kConfigFileName, "keys = /from-home\n");
     Config user = Config::load_default();
     check(user.key_paths.size() == 1 && user.key_paths[0] == "/from-home", "the configuration file in ~/.config");
@@ -395,10 +397,119 @@ static void test_default() {
 #endif
 }
 
+/* A configuration file is used only in a folder that nobody else can write, as a key file is. Somebody who can write the
+ * folder could put another file in its place, with another log file, key folder or port. */
+static void test_config_folder() {
+    const std::string dir = make_temp_dir("ts_pkcs11_cfgdir_");
+    const std::string conf = dir + "/" + branding::kConfigFileName;
+    const std::string text = "keys = /folder-test\nlog = /folder-test.log\nport 1234abcd5678ef90 = /dev/folder-test\n";
+    write_file(conf, text);
+    unset_env(branding::kEnvKeys);
+    unset_env("XDG_CONFIG_HOME");
+    set_env(branding::kEnvConfigFile, conf);
+    Config good = Config::load_default();
+    check(good.problems.empty() && good.key_paths.size() == 1 && good.log_path == "/folder-test.log" &&
+                  good.ports.size() == 1,
+          "a configuration file in a private folder is used");
+    auto none_applied = [](const Config &c) { return c.key_paths.empty() && c.log_path.empty() && c.ports.empty(); };
+#ifndef _WIN32
+    chmod(dir.c_str(), 0775);
+    Config group = Config::load_default();
+    check(none_applied(group) &&
+                  has_problem(group.problems, "refused: the folder " + dir + " of the configuration file " + conf +
+                                                      " can be written by other users"),
+          "a configuration file in a folder that the group can write is not used, and no setting of it is applied");
+    chmod(dir.c_str(), 0777);
+    check(none_applied(Config::load_default()), "the same for a folder that everybody can write");
+    chmod(dir.c_str(), 0700);
+    check(Config::load_default().key_paths.size() == 1, "after chmod 700 it is used");
+
+    /* a link in the place of the folder is not followed */
+    const std::string other = make_temp_dir("ts_pkcs11_cfglink_");
+    const std::string folder_link = other + "/folder-link";
+    if (symlink(dir.c_str(), folder_link.c_str()) != 0) {
+        check(false, "symlink");
+    }
+    set_env(branding::kEnvConfigFile, folder_link + "/" + branding::kConfigFileName);
+    Config linked = Config::load_default();
+    check(none_applied(linked) &&
+                  has_problem(linked.problems, "refused: the folder " + folder_link + " of the configuration file"),
+          "a configuration file in a folder that is a link is not used");
+    std::remove(folder_link.c_str());
+
+    /* the usual place is checked the same way */
+    unset_env(branding::kEnvConfigFile);
+    const std::string xdg = make_temp_dir("ts_pkcs11_cfgxdg_");
+    const std::string xdg_folder = xdg + "/" + branding::kConfigFolderUnix;
+    std::filesystem::create_directory(xdg_folder);
+    make_private(xdg_folder);
+    write_file(xdg_folder + "/" + branding::kConfigFileName, text);
+    set_env("XDG_CONFIG_HOME", xdg);
+    check(Config::load_default().key_paths.size() == 1, "the file in the folder of XDG_CONFIG_HOME is used");
+    chmod(xdg_folder.c_str(), 0775);
+    Config xdg_loose = Config::load_default();
+    check(none_applied(xdg_loose) && has_problem(xdg_loose.problems, "can be written by other users"),
+          "the file in the usual place is not used when its folder can be written by others");
+    chmod(xdg_folder.c_str(), 0700);
+    unset_env("XDG_CONFIG_HOME");
+    remove_tree(xdg);
+    remove_tree(other);
+#else
+    /* the folder gives the group Users the right to add files: somebody else could put a file in its place */
+    check(grant_users(dir, FILE_ADD_FILE | FILE_DELETE_CHILD), "the test can change the list of the folder");
+    Config loose = Config::load_default();
+    check(none_applied(loose) && has_problem(loose.problems, "of the configuration file " + conf) &&
+                  has_problem(loose.problems, "can be changed by Everyone, Users or Authenticated Users") &&
+                  has_problem(loose.problems, "%USERPROFILE%"),
+          "a configuration file in a folder that Users can change is not used, and the hint names a private folder");
+#endif
+    unset_env(branding::kEnvConfigFile);
+    remove_tree(dir);
+}
+
+#ifdef _WIN32
+/* Who may own a file that the program trusts: the user, Administrators, SYSTEM and TrustedInstaller. Made up SIDs. */
+static void test_windows_owner() {
+    auto sid = [](const char *text) {
+        PSID p = nullptr;
+        if (!ConvertStringSidToSidA(text, &p)) {
+            p = nullptr;
+        }
+        return p;
+    };
+    PSID me = sid("S-1-5-21-1-2-3-1001");
+    PSID other = sid("S-1-5-21-1-2-3-1002");
+    PSID admins = sid("S-1-5-32-544");
+    PSID system = sid("S-1-5-18");
+    PSID installer = sid("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+    PSID users = sid("S-1-5-32-545");
+    PSID everyone = sid("S-1-1-0");
+    using tectrosigner::detail::owner_sid_is_acceptable;
+    check(owner_sid_is_acceptable(me, me), "a file owned by the user is acceptable");
+    check(owner_sid_is_acceptable(admins, me), "a file owned by Administrators is acceptable");
+    check(owner_sid_is_acceptable(system, me), "a file owned by SYSTEM is acceptable");
+    check(owner_sid_is_acceptable(installer, me), "a file owned by TrustedInstaller is acceptable");
+    check(!owner_sid_is_acceptable(other, me), "a file owned by another user is not acceptable");
+    check(!owner_sid_is_acceptable(users, me), "a file owned by the group Users is not acceptable");
+    check(!owner_sid_is_acceptable(everyone, me), "a file owned by Everyone is not acceptable");
+    check(!owner_sid_is_acceptable(nullptr, me), "no owner is not acceptable");
+    for (PSID p : {me, other, admins, system, installer, users, everyone}) {
+        LocalFree(p);
+    }
+    const std::string made = make_temp_dir("ts_pkcs11_owner_");
+    check(tectrosigner::detail::owner_acceptable_of_path(made), "the folder that the test made is owned by the user");
+    remove_tree(made);
+}
+#endif
+
 int main() {
     test_parse();
     test_load_keys();
     test_key_permissions();
     test_default();
+    test_config_folder();
+#ifdef _WIN32
+    test_windows_owner();
+#endif
     return summary("pkcs11 configuration");
 }

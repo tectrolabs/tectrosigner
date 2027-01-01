@@ -23,9 +23,11 @@
 #include <string>
 #include <vector>
 
+#include "core/key_file_warnings.h"
 #include "core/text_escape.h"
 #include "log.h"
 #include "rig.h"
+#include "support.h"
 
 static std::string g_dir;
 
@@ -348,25 +350,66 @@ static void test_log_file_safety() {
     tectrosigner::pkcs11::log_set_path("");
     std::remove(fifo.c_str());
 
-    /* an existing log file that group or others can write is not used */
+    /* an existing log file that group or others can use is not used: it may be a file that a configuration aimed the
+     * module at (a script, for example), and the log is private as the module makes it */
     const std::string loose = g_dir + "/loose.log";
     std::remove(loose.c_str());
     {
         std::ofstream make(loose);
     }
-    chmod(loose.c_str(), 0664);
-    tectrosigner::pkcs11::log_set_path(loose);
-    tectrosigner::pkcs11::log_line("must not be written");
-    tectrosigner::pkcs11::log_set_path("");
-    check(log_lines(loose).empty(), "a log file that group or others can write is not used");
+    for (const mode_t mode : {mode_t(0664), mode_t(0644), mode_t(0640), mode_t(0604)}) {
+        chmod(loose.c_str(), mode);
+        tectrosigner::pkcs11::log_set_path(loose);
+        tectrosigner::pkcs11::log_line("must not be written");
+        tectrosigner::pkcs11::log_set_path("");
+        check(log_lines(loose).empty(), "a log file that group or others can use is not used (mode " +
+                                                std::to_string(static_cast<int>(mode & 0777)) + ")");
+    }
     chmod(loose.c_str(), 0600);
     tectrosigner::pkcs11::log_set_path(loose);
     tectrosigner::pkcs11::log_line("now it can be written");
     tectrosigner::pkcs11::log_set_path("");
     check(log_lines(loose).size() == 1, "and after chmod 600 it is used");
+    /* an existing file of the user with mode 644 (a login script) does not get lines appended */
+    const std::string script = g_dir + "/script.sh";
+    {
+        std::ofstream make(script);
+        make << "echo hello\n";
+    }
+    chmod(script.c_str(), 0644);
+    tectrosigner::pkcs11::log_set_path(script);
+    tectrosigner::pkcs11::log_line("configuration: line 3: unknown setting x; echo pwned");
+    tectrosigner::pkcs11::log_set_path("");
+    check(log_lines(script).size() == 1, "a login script with mode 644 as the log gets no line");
     const std::vector<std::string> v = log_lines(path);
     check(v.size() == 1 && v[0] == "serial 12\\x1b[2Jab\\x0aforged line",
           "control characters of a logged text are escaped, so one line stays one line");
+#else
+    /* Windows: the log is a regular file that only the user can use, made private when the module makes it */
+    const std::string path = g_dir + "/safe.log";
+    std::remove(path.c_str());
+    tectrosigner::pkcs11::log_set_path(path);
+    tectrosigner::pkcs11::log_line("serial 12\x1b[2Jab\nforged line");
+    tectrosigner::pkcs11::log_set_path("");
+    const std::vector<std::string> v = log_lines(path);
+    check(v.size() == 1 && v[0] == "serial 12\\x1b[2Jab\\x0aforged line",
+          "control characters of a logged text are escaped, so one line stays one line");
+    check(tectrosigner::detail::world_rights(path) == 0 && tectrosigner::detail::owner_acceptable_of_path(path),
+          "the log file is made private and is owned by the user");
+    /* a log file that Users can read is not used */
+    const std::string open_log = g_dir + "/open.log";
+    {
+        std::ofstream make(open_log);
+    }
+    check(tstest::grant_users(open_log, FILE_GENERIC_READ), "the test can change the list of the log file");
+    tectrosigner::pkcs11::log_set_path(open_log);
+    tectrosigner::pkcs11::log_line("must not be written");
+    tectrosigner::pkcs11::log_set_path("");
+    check(log_lines(open_log).empty(), "a log file that Users can read is not used");
+    /* a folder in the place of the log is not used and does not stop the module */
+    tectrosigner::pkcs11::log_set_path(g_dir);
+    tectrosigner::pkcs11::log_line("a folder");
+    tectrosigner::pkcs11::log_set_path("");
 #endif
 }
 
