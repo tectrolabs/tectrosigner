@@ -6,9 +6,11 @@ This page shows how to install the module, configure it, sign and verify with it
 
 The output under a command is what the command prints. The serial, the paths and the keys in it are replaced by the values of the examples.
 
+In PKCS#11 a slot is a device: each connected TectroSigner PQ is one PKCS#11 slot with one token. The 32 places for keys inside the device are called key slots on this page. The key slot number is the CKA_ID of the two objects of its key.
+
 ## Quick start
 
-These steps take you from nothing to a first signature that `tsigner verify` accepts. They use a key in slot 31, and every name they use is explained in the sections below. Steps 1 to 7 are needed. The p11-kit registration, the configuration file and the log (the section Configuration) are optional.
+These steps take you from nothing to a first signature that `tsigner verify` accepts. They use a key in key slot 31, and every name they use is explained in the sections below. Steps 1 to 7 are needed. The p11-kit registration, the configuration file and the log (the section Configuration) are optional.
 
 1. Install the tools. On Debian and Ubuntu:
 
@@ -37,7 +39,7 @@ These steps take you from nothing to a first signature that `tsigner verify` acc
    (umask 077; printf '%s\n' 'your user PIN' > "$PIN_FILE")
    chmod 600 "$PIN_FILE"
    ```
-5. Make a key once, in an empty slot. This asks for the admin PIN and writes the signing public key that you share with the people who check your signatures:
+5. Make a key once, in an empty key slot. This asks for the admin PIN and writes the signing public key that you share with the people who check your signatures:
 
    ```sh
    tsigner -o release-key.pub "$KEYS/device.pub" keygen 31 release-key
@@ -47,7 +49,7 @@ These steps take you from nothing to a first signature that `tsigner verify` acc
    ```sh
    export TECTROSIGNER_KEYS="$KEYS"
    ```
-7. Sign a file with the key (it asks for the user PIN) and check the signature with `tsigner`. The `--id 1f` is slot 31:
+7. Sign a file with the key (it asks for the user PIN) and check the signature with `tsigner`. The `--id 1f` is key slot 31:
 
    ```sh
    echo "my first file" > report.txt
@@ -97,7 +99,7 @@ chmod 600 "$PIN_FILE"
 
 The line with `printf` also puts your PIN into the history of the shell, so delete that line from the history afterwards (`history -d`). To type the PIN without showing it on the screen or putting it in the history, use this instead of the `printf` line: `read -r -s P && printf '%s\n' "$P" > "$PIN_FILE"; unset P`.
 
-The examples use a key in slot 31 with the label `release-key`. Its object id is `1f` (the slot number as one byte). Make your own keys with `tsigner keygen` (see [tsigner.md](tsigner.md)), and give the id and the label of your key in the commands.
+The examples use a key in key slot 31 with the label `release-key`. Its object id is `1f` (the key slot number as one byte). Make your own keys with `tsigner keygen` (see [tsigner.md](tsigner.md)), and give the id and the label of your key in the commands.
 
 ## Installing
 
@@ -220,7 +222,7 @@ With a `log` line the module writes one line for each event that matters. It nev
 
 ## Signing and verifying
 
-The commands below need a key in slot 31 with the label `release-key`, and its signing public key in `release-key.pub` (see [tsigner.md](tsigner.md)). The mechanism, its parameters and the checks that the module makes are in the [reference](pkcs11-reference.md#the-mechanism).
+The commands below need a key in key slot 31 with the label `release-key`, and its signing public key in `release-key.pub` (see [tsigner.md](tsigner.md)). The mechanism, its parameters and the checks that the module makes are in the [reference](pkcs11-reference.md#the-mechanism).
 
 ### With pkcs11-tool
 

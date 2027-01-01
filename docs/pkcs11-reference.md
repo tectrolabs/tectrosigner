@@ -2,6 +2,8 @@
 
 This page describes what the PKCS#11 module shows to an application: the token and its sessions, the key objects, the mechanism, what the module refuses and the errors it returns. How to install and configure it is in the [setup guide](pkcs11.md).
 
+In PKCS#11 a slot is a device: each connected TectroSigner PQ is one PKCS#11 slot with one token. The 32 places for keys inside the device are called key slots on this page. The key slot number is the CKA_ID of the two objects of its key.
+
 ## What the module is and is not
 
 - It follows PKCS#11 3.2 (it also answers as 3.0 and 2.40, for programs that ask for the older function list).
@@ -21,14 +23,14 @@ This page describes what the PKCS#11 module shows to an application: the token a
 
 ## The key objects
 
-Every used slot of the device gives two objects. Empty and damaged slots show nothing.
+Every used key slot of the device gives two objects. Empty and damaged key slots show nothing.
 
 | Attribute | Private key object | Public key object |
 |---|---|---|
 | `CKA_CLASS` | `CKO_PRIVATE_KEY` | `CKO_PUBLIC_KEY` |
 | `CKA_KEY_TYPE` | `CKK_ML_DSA` | `CKK_ML_DSA` |
 | `CKA_PARAMETER_SET` | `CKP_ML_DSA_87` | `CKP_ML_DSA_87` |
-| `CKA_ID` | one byte, the slot number (0 to 31) | the same |
+| `CKA_ID` | one byte, the key slot number (0 to 31) | the same |
 | `CKA_LABEL` | the label of the key (up to 32 bytes) | the same |
 | `CKA_UNIQUE_ID` | the SHA-256 of the signing public key, in lower case hex (the number that `tsigner` prints) | the same |
 | `CKA_TOKEN`, `CKA_LOCAL` | true | true |
@@ -40,8 +42,8 @@ Every used slot of the device gives two objects. Empty and damaged slots show no
 | `CKA_VALUE` | cannot be read (`CKR_ATTRIBUTE_SENSITIVE`) | the 2,592 bytes of the signing public key |
 | `CKA_PUBLIC_KEY_INFO` | the DER `SubjectPublicKeyInfo` of the signing public key | the same |
 
-- **The id and the label** are the same on the two objects of a key, which is how programs pair them. The label is the label of the slot, so it is not necessarily unique. The id is unique on the token. In a PKCS#11 URI: `pkcs11:serial=<serial>;id=%1f;type=private`.
-- A key keeps its object handle as long as it stays in its slot. When a key is replaced by another one in the same slot, a signature with the old object is refused with `CKR_KEY_HANDLE_INVALID`, and the next search shows the new key.
+- **The id and the label** are the same on the two objects of a key, which is how programs pair them. The label is the label of the key slot, so it is not necessarily unique. The id is unique on the token. In a PKCS#11 URI: `pkcs11:serial=<serial>;id=%1f;type=private`.
+- A key keeps its object handle as long as it stays in its key slot. When a key is replaced by another one in the same key slot, a signature with the old object is refused with `CKR_KEY_HANDLE_INVALID`, and the next search shows the new key.
 - There are no certificates and no other objects.
 
 ```sh run
@@ -139,7 +141,7 @@ Each part goes straight into the hash that makes the digest, so nothing is colle
 
 ### Every signature is checked
 
-Before a signature is returned, the module verifies it against the signing public key of the key. A signature that does not verify is never returned: the call fails with `CKR_DEVICE_ERROR` and nothing is written into your buffer. If the key in the slot is not the key that the object stood for when you started the operation, the call fails with `CKR_KEY_HANDLE_INVALID`.
+Before a signature is returned, the module verifies it against the signing public key of the key. A signature that does not verify is never returned: the call fails with `CKR_DEVICE_ERROR` and nothing is written into your buffer. If the key in the key slot is not the key that the object stood for when you started the operation, the call fails with `CKR_KEY_HANDLE_INVALID`.
 
 ### From your own program
 
