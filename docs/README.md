@@ -12,7 +12,7 @@ This folder documents `tsigner`, the command-line tool, and `libtectrosigner`, t
 | [tsigner.md](tsigner.md) | Every option and command of `tsigner`, with examples and expected output |
 | [random-data.md](random-data.md) | `entropy`, `noise` and `stream`, and how to use them for compliance testing |
 | [status-codes.md](status-codes.md) | Every status code with its text and what to do |
-| [pkcs11.md](pkcs11.md) | The PKCS#11 module, setup guide: installing, configuration, signing and verifying with `pkcs11-tool` and OpenSSL, troubleshooting |
+| [pkcs11.md](pkcs11.md) | The PKCS#11 module, setup guide: installing, configuration, signing and verifying with `pkcs11-tool` and OpenSSL (also standard CMS signatures), troubleshooting |
 | [pkcs11-reference.md](pkcs11-reference.md) | The PKCS#11 module, reference: sessions and login, the key objects, the mechanism, what is refused, the errors |
 | [contributing.md](contributing.md) | The style guide: comments, API documentation, naming, formatting, tests and docs |
 | [library.md](library.md) | Using `libtectrosigner` in your own program, with an example that signs a file |

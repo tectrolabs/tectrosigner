@@ -362,6 +362,45 @@ openssl pkeyutl -sign -rawin -provider pkcs11 -provider default -inkey "$KEY" -p
 refused, the device cannot sign deterministically
 ```
 
+### Standard CMS signatures with OpenSSL
+
+A CMS signature is a standard signed file (RFC 5652, the format behind `openssl cms` and S/MIME). It carries the signature, the certificate of the signer and, in the attached form, the file itself. The detached form carries no file, so you keep the file and the signature side by side. For ML-DSA the format follows RFC 9882. Anyone with OpenSSL can check a CMS signature, with no device and no module.
+
+The device signs the signed attributes of the CMS file, and these hold the digest of your file. So `tsigner verify` with the plain file does not apply to a CMS file. Use `openssl cms -verify`.
+
+Set up the provider as in the section above (`PKCS11_PROVIDER_MODULE`, and `OPENSSL_MODULES` where needed). Then name the private key of the example:
+
+```sh
+KEY="pkcs11:serial=$SERIAL;object=release-key;type=private?pin-source=file:$PIN_FILE"
+```
+
+1. Make a self-signed certificate for the key. CMS needs a certificate for the signer. The certificate holds the public key and is signed once by the device. It is valid for the days that you give, and a CMS signature is refused after that:
+
+   ```sh
+   openssl req -x509 -new -provider pkcs11 -provider default -key "$KEY" -subj "/CN=Release signer" -days 365 -out cert.pem
+   ```
+2. Sign the file, attached (the file is inside the result) and detached (the file stays apart):
+
+   ```sh
+   openssl cms -sign -nodetach -binary -in report.txt -signer cert.pem -inkey "$KEY" -md sha512 -provider pkcs11 -provider default -outform DER -out report.p7m
+   openssl cms -sign -binary -in report.txt -signer cert.pem -inkey "$KEY" -md sha512 -provider pkcs11 -provider default -outform DER -out report.p7s
+   ```
+3. Verify without the device. Only the default provider is used, so give `-CAfile` the certificate that you trust:
+
+   ```sh
+   openssl cms -verify -binary -inform DER -in report.p7m -CAfile cert.pem -out report-extracted.txt
+   openssl cms -verify -binary -inform DER -in report.p7s -content report.txt -CAfile cert.pem -out /dev/null
+   ```
+
+   OpenSSL prints `CMS Verification successful`. For the attached form, `report-extracted.txt` is the signed file. A file that was changed after signing fails with `CMS Verification failure`.
+
+Two rules:
+
+- With OpenSSL 3.5 pass `-md sha512`. Without it `openssl cms -sign` stops with `no default digest`. OpenSSL 4.x chooses a digest itself.
+- Do not use `-noattr`. Without signed attributes OpenSSL 3.5 cannot make or check an ML-DSA signature the standard way, and the result is not a valid CMS signature.
+
+The certificate is only as trustworthy as the way you give it to the people who verify. A self-signed certificate proves nothing by itself, so hand it over by a channel that they trust, as you do with the signing public key.
+
 ### Core dumps and the memory of the PIN
 
 The module does not switch off core dumps, and it does not lock memory, because that is the choice of the program that loads it. The PIN that you give to `C_Login` is in the memory of that program while the login runs, and a crash could write it into a core file. `tsigner` switches core dumps off for itself. A program that uses the module should do the same at its start (the limit for core files set to 0, and on Linux `prctl(PR_SET_DUMPABLE, 0)`), and should consider `mlock` (`VirtualLock` on Windows) for the memory that holds the PIN, if its memory may hold one.

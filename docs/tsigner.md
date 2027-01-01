@@ -90,7 +90,7 @@ serial:           1234abcd5678ef90 (1234-abcd-5678-ef90)
 firmware:         1.0
 protocol version: 1
 device state:     Ready
-image write protection: off
+image write protection: on
 flags:            0x00 (00000000)
 command retries:  0
 sessions opened:  1
@@ -100,7 +100,7 @@ serial matches the device key file
 - **product** is the name of the product, taken from the major version of the firmware (1 is TectroSigner PQ). A device whose major version `tsigner` does not know is refused with `this TectroSigner model (firmware 2.0) needs a newer version of tsigner`.
 - **firmware** is the version of the firmware. The major version is the product and the minor version is a revision of the same product, so a 1.1 device is still a TectroSigner PQ.
 - **device state** is `Uninitialized (no secrets set)` for a new device, `Ready` in normal use, `Resetting (a factory reset is not finished)`, `TAMPERED (keys without a valid state record, or damaged data)` or `STORAGE ERROR (the storage did not work)`. The last three print a warning that slot and PIN commands will be refused.
-- **image write protection** is `on` or `off`.
+- **image write protection** is always `on` for a shipped device. A device that shows `off` is not a production unit. The values `not available` and `unknown` come with a warning that the storage is not in a normal state.
 - **flags** are shown as raw bits. A production unit shows `0x00`. Bit 0 (`0x01`) is for internal use and prints nothing. Bit 3 (`0x08`) is set when a write to the internal storage of the device failed since power-up. The device works around the failing area and keeps working, and the bit is cleared at the next power-up. A healthy device never shows it. It prints `WARNING: a storage write failed since power-up, the device worked around it. Replug it, and contact support if this warning comes back.` Any other bit prints `WARNING: not a production unit (flags are not 0)`. With `0x09` only the storage warning is printed.
 - **command retries** and **sessions opened** count the repeats of commands and the sessions of this run of `tsigner`. A run without a fault shows 0 and 1. A higher number means the line to the device had a fault, see [Faults on the line](#faults-on-the-line).
 - If the serial of the device is not the serial of the device key file, the command fails with `the serial of the device differs from the device key file`.
