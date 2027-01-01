@@ -74,7 +74,7 @@ $ tsigner -V
 tsigner for macOS (the port is found through IOKit)
 OpenSSL: OpenSSL 3.5 or later (the version that is linked)
 sign and verify (ML-DSA-87 check with OpenSSL): yes
-library: tectrosigner 0.1.0
+library: tectrosigner 0.1.1
 ```
 
 The OpenSSL line shows the version that the program is linked with. It is 3.5 or later.

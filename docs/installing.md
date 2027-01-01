@@ -115,7 +115,7 @@ prints the system the program was made for, the OpenSSL it contains (3.5 or late
 tsigner for macOS (the port is found through IOKit)
 OpenSSL: OpenSSL 3.5 or later (the version that is linked)
 sign and verify (ML-DSA-87 check with OpenSSL): yes
-library: tectrosigner 0.1.0
+library: tectrosigner 0.1.1
 ```
 
 With the device plugged in:
